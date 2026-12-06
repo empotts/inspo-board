@@ -25,11 +25,14 @@ The key acts as that person: it sees and adds to the boards they belong to.
       -d '{"url": "https://vimeo.com/76979871", "board": "music-videos", "note": "the colour grade", "tags": ["grade", "night"]}'
 
 - Only \`url\` is required. The server fetches the page (oEmbed/OpenGraph), so do
-  not send a title or thumbnail unless the user gave you a better title.
+  not send a title unless the person gave you a better one.
 - \`board\` is a board slug or name. If omitted and the person has exactly one
   board, that board is used; otherwise the error lists their boards.
 - \`note\`: why it is inspiring, in the person's words, if they said.
 - \`tags\`: short lowercase strings. \`type\` overrides the guess.
+- Instagram, Behance and Dribbble block servers, so items from them may come
+  back without a thumbnail (the response then has a \`hint\`). If you can see
+  the page, send its og:image URL as \`image\` (on add, or PATCH later).
 - Returns 201 \`{"item": {...}, "duplicate": false}\`. If the link is already on
   that board you get 200 with \`"duplicate": true\` and the existing item (new tags
   and note are merged in).
@@ -46,9 +49,9 @@ GET    /api/boards/{board}/items       ?q=&type=&tag=&limit=&before=
 POST   /api/boards/{board}/items       same body as POST /api/items, board from the path
 GET    /api/boards/{board}/tags        tags in use, with counts
 GET    /api/items                      search all your boards: ?q=&board=&type=&tag=&limit=&before=
-POST   /api/items                      {"url", "board"?, "note"?, "tags"?, "type"?, "title"?}
+POST   /api/items                      {"url", "board"?, "note"?, "tags"?, "type"?, "title"?, "image"?}
 GET    /api/items/{id}
-PATCH  /api/items/{id}                 {"title"?, "note"?, "tags"? (replaces), "type"?, "board"? (moves)}
+PATCH  /api/items/{id}                 {"title"?, "note"?, "tags"? (replaces), "type"?, "board"? (moves), "image"?}
 DELETE /api/items/{id}                 only when the person asks
 
 Lists return newest first. When \`next_before\` is not null, pass it as

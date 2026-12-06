@@ -521,6 +521,14 @@ export interface AddItemInput {
   tags?: unknown
   type?: unknown
   title?: unknown
+  image?: unknown
+}
+
+function imageUrl(v: unknown): string | null {
+  if (v === undefined || v === null || v === '') return null
+  const u = typeof v === 'string' ? normalizeUrl(v) : null
+  if (!u) throw new HttpError(400, 'image must be an http(s) URL of an image')
+  return u.toString()
 }
 
 export async function addItem(env: Env, actor: Actor, input: AddItemInput, origin: string) {
@@ -530,6 +538,7 @@ export async function addItem(env: Env, actor: Actor, input: AddItemInput, origi
   const note = str(input.note, 2000)
   const tags = parseTags(input.tags)
   const typeOverride = parseType(input.type)
+  const givenImage = imageUrl(input.image)
 
   // Same link on the same board: return the existing item (adding any new tags/note).
   const dupe = await env.DB.prepare('SELECT id, tags, note FROM items WHERE board_id = ? AND url = ?')
@@ -545,6 +554,7 @@ export async function addItem(env: Env, actor: Actor, input: AddItemInput, origi
   }
 
   const meta = await fetchMeta(url)
+  if (givenImage) meta.image = givenImage
   const id = newId()
   const thumb = await cacheThumb(env, id, meta.image)
   const at = now()
@@ -558,14 +568,21 @@ export async function addItem(env: Env, actor: Actor, input: AddItemInput, origi
       meta.embed, typeOverride ?? meta.type, note, JSON.stringify(tags), meta.width, meta.height, actor.user.id, actor.keyId, at, at,
     )
     .run()
-  return { item: await getItem(env, actor, id, origin), duplicate: false }
+  const item = await getItem(env, actor, id, origin)
+  return {
+    item,
+    duplicate: false,
+    ...(item.thumbnail
+      ? {}
+      : { hint: `No thumbnail found (${meta.site} blocks servers from reading the page). If you can see the page, send its og:image URL as "image" with PATCH /api/items/${id} (MCP: update_item).` }),
+  }
 }
 
 export async function updateItem(
   env: Env,
   actor: Actor,
   id: string,
-  body: { title?: unknown; note?: unknown; tags?: unknown; type?: unknown; board?: unknown },
+  body: { title?: unknown; note?: unknown; tags?: unknown; type?: unknown; board?: unknown; image?: unknown },
   origin: string,
 ) {
   const row = await getItemRow(env, actor, id)
@@ -574,8 +591,18 @@ export async function updateItem(
   const tags = body.tags === undefined ? row.tags : JSON.stringify(parseTags(body.tags))
   const type = parseType(body.type) ?? row.type
   const boardId = body.board === undefined || body.board === '' ? row.board_id : (await resolveBoard(env, actor, body.board)).id
-  await env.DB.prepare('UPDATE items SET title = ?, note = ?, tags = ?, type = ?, board_id = ?, updated_at = ? WHERE id = ?')
-    .bind(title, note, tags, type, boardId, now(), id)
+  let image = row.image
+  let thumb = row.thumb
+  const newImage = imageUrl(body.image)
+  if (newImage && newImage !== row.image) {
+    const cached = await cacheThumb(env, id, newImage)
+    if (!cached) throw new HttpError(400, 'Could not download that image; use a direct link to a JPEG, PNG, WebP or GIF')
+    if (row.thumb) await env.THUMBS.delete(row.thumb)
+    image = newImage
+    thumb = cached
+  }
+  await env.DB.prepare('UPDATE items SET title = ?, note = ?, tags = ?, type = ?, board_id = ?, image = ?, thumb = ?, updated_at = ? WHERE id = ?')
+    .bind(title, note, tags, type, boardId, image, thumb, now(), id)
     .run()
   return getItem(env, actor, id, origin)
 }

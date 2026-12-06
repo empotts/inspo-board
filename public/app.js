@@ -313,11 +313,28 @@ function visibleItems() {
   })
 }
 
-const aspect = (i) => (i.width && i.height ? i.height / i.width : i.type === 'video' ? 9 / 16 : i.thumbnail ? 1.25 : 0.7)
+const aspect = (i) => previewEmbed(i)?.ratio ?? (i.width && i.height ? i.height / i.width : i.type === 'video' ? 9 / 16 : i.thumbnail ? 1.25 : 0.7)
+
+// Sites that block our server still embed fine in the viewer's browser, so
+// cards without a thumbnail show the site's own embed as the preview.
+function previewEmbed(i) {
+  if (i.thumbnail || !i.embed) return null
+  if (/instagram\.com/.test(i.embed)) return { src: i.embed, ratio: 1.6 }
+  if (/tiktok\.com/.test(i.embed)) return { src: i.embed.replace('autoplay=1', 'autoplay=0'), ratio: 16 / 9 }
+  if (/behance\.net/.test(i.embed)) return { src: i.embed, ratio: 316 / 404 }
+  return null
+}
 
 function cardHtml(i) {
   const badge = `<span class="badge t-${i.type}"><span class="dot"></span>${i.type}</span>`
   const flag = i.note ? `<span class="note-flag" title="Has a note">${ICON.note}</span>` : ''
+  const pe = previewEmbed(i)
+  if (pe) {
+    return `<article class="card embed-card" tabindex="0" data-id="${i.id}">
+      <div class="embed-box" style="padding-top:${(pe.ratio * 100).toFixed(2)}%"><iframe src="${esc(pe.src)}" loading="lazy" tabindex="-1" scrolling="no" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+      ${badge}${flag}<div class="overlay"><div class="title">${esc(i.title)}</div>
+      <div class="byline">${esc(i.site)}<span>·</span>${esc(i.added_by.name)}<span>·</span>${ago(i.created_at)}</div></div></article>`
+  }
   if (!i.thumbnail) {
     return `<article class="card textual t-${i.type}" tabindex="0" data-id="${i.id}">${badge}${flag}
       <div class="t-title">${esc(i.title)}</div>
@@ -419,7 +436,7 @@ function closeLightbox() {
 
 function frameClass(i) {
   if (!i.embed) return ''
-  if (/instagram\.com/.test(i.embed)) return 'tall'
+  if (/instagram\.com|behance\.net/.test(i.embed)) return 'tall'
   if (/tiktok\.com/.test(i.embed) || (i.width && i.height && i.height > i.width)) return 'vertical'
   return ''
 }
@@ -442,6 +459,7 @@ function openLightbox(id, editing = false) {
         <label class="field">Title<input class="input" name="title" value="${esc(i.title)}" maxlength="300"></label>
         <label class="field">Note<textarea class="input" name="note" rows="5" placeholder="What's good about it">${esc(i.note)}</textarea></label>
         <label class="field">Tags<input class="input" name="tags" value="${esc(i.tags.join(', '))}" placeholder="comma separated"></label>
+        <label class="field">Thumbnail image URL <span class="faint">(optional: replaces the preview)</span><input class="input" name="image" type="url" placeholder="https://…jpg"></label>
         <label class="field">Type<select class="input" name="type">${TYPES.map((t) => `<option ${t === i.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         ${state.boards.length > 1 ? `<label class="field">Board<select class="input" name="board">${state.boards.map((b) => `<option value="${esc(b.slug)}" ${b.slug === i.board.slug ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>` : ''}
         <div class="side-actions"><button type="button" class="btn ghost" data-cancel>Cancel</button><button class="btn primary">Save</button></div>
@@ -519,6 +537,7 @@ function openLightbox(id, editing = false) {
     form.onsubmit = async (e) => {
       e.preventDefault()
       const body = { title: form.title.value, note: form.note.value, tags: form.tags.value, type: form.type.value }
+      if (form.image.value.trim()) body.image = form.image.value.trim()
       if (form.board) body.board = form.board.value
       try {
         const { item } = await api(`/items/${i.id}`, { method: 'PATCH', body })

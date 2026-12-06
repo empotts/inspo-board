@@ -75,11 +75,15 @@ function embedFor(url: URL): string | null {
   }
   if (host === 'tiktok.com') {
     const m = url.pathname.match(/\/video\/(\d+)/)
-    if (m) return `https://www.tiktok.com/embed/v2/${m[1]}`
+    if (m) return `https://www.tiktok.com/player/v1/${m[1]}?autoplay=1&description=1`
   }
   if (host === 'loom.com') {
     const m = url.pathname.match(/\/share\/([0-9a-f]+)/)
     if (m) return `https://www.loom.com/embed/${m[1]}?autoplay=1`
+  }
+  if (host === 'behance.net') {
+    const m = url.pathname.match(/^\/gallery\/(\d+)/)
+    if (m) return `https://www.behance.net/embed/project/${m[1]}?ilo0=1`
   }
   if (host === 'instagram.com') {
     const m = url.pathname.match(/^\/(?:[\w.]+\/)?(p|reel|reels|tv)\/([\w-]+)/)

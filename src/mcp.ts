@@ -27,6 +27,8 @@ const TOOLS = [
         note: { type: 'string', description: 'Why it is inspiring: what to take from it (lighting, edit, colour, framing...)' },
         tags: { type: 'array', items: { type: 'string' }, description: 'Short lowercase tags, e.g. ["golden-hour", "handheld"]' },
         type: { type: 'string', enum: TYPE_ENUM, description: 'Override the guessed type' },
+        image: { type: 'string', description: 'Thumbnail image URL. Only needed if you can see the page and the server cannot (Instagram, Behance, Dribbble block servers)' },
+        title: { type: 'string', description: 'Only if better than the page title' },
       },
       required: ['url'],
     },
@@ -74,7 +76,7 @@ const TOOLS = [
   {
     name: 'update_item',
     title: 'Edit an item',
-    description: 'Change the title, note, tags (replaces them), type or board of a saved item.',
+    description: 'Change the title, note, tags (replaces them), type, board or thumbnail image of a saved item.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -84,6 +86,7 @@ const TOOLS = [
         tags: { type: 'array', items: { type: 'string' } },
         type: { type: 'string', enum: TYPE_ENUM },
         board: { type: 'string', description: 'Move to this board' },
+        image: { type: 'string', description: 'New thumbnail image URL' },
       },
       required: ['id'],
     },
@@ -128,8 +131,8 @@ function brief(item: core.Item) {
 async function callTool(env: Env, actor: Actor, origin: string, name: string, args: Args): Promise<unknown> {
   switch (name) {
     case 'add_item': {
-      const { item, duplicate } = await core.addItem(env, actor, args, origin)
-      return { duplicate, item: brief(item) }
+      const { item, duplicate, ...rest } = await core.addItem(env, actor, args, origin)
+      return { duplicate, item: brief(item), ...rest }
     }
     case 'list_boards': {
       const boards = await core.listBoards(env, actor)
