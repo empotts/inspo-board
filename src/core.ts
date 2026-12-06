@@ -550,6 +550,7 @@ export async function addItem(env: Env, actor: Actor, input: AddItemInput, origi
     await env.DB.prepare('UPDATE items SET tags = ?, note = ?, updated_at = ? WHERE id = ?')
       .bind(JSON.stringify(merged), mergedNote, now(), dupe.id)
       .run()
+    if (givenImage) await updateItem(env, actor, dupe.id, { image: givenImage }, origin).catch(() => undefined)
     return { item: await getItem(env, actor, dupe.id, origin), duplicate: true }
   }
 
