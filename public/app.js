@@ -378,22 +378,50 @@ function renderFilters() {
   if (!el) return
   const counts = Object.fromEntries(TYPES.map((t) => [t, view.items.filter((i) => i.type === t).length]))
   const trends = view.items.filter((i) => i.trend).length
-  const chip = (key, label, n, cls = '') =>
-    `<button class="chip ${cls} ${view.type === key ? 'on' : ''}" data-type="${key}">${cls ? '<span class="dot"></span>' : ''}${label} <span class="count">${n}</span></button>`
+  const seg = (key, label, n, cls = '') =>
+    `<button class="seg ${cls} ${view.type === key ? 'on' : ''}" data-type="${key}">${cls ? '<span class="dot"></span>' : ''}${label}<span class="count">${n}</span></button>`
+  const tagOpen = el.querySelector('.tagpop')?.classList.contains('open')
   el.innerHTML = `
-    ${chip('', 'All', view.items.length)}
-    ${counts['long-form'] && counts['short-form'] ? chip('video', 'Videos', counts['long-form'] + counts['short-form'], 't-video') : ''}
-    ${TYPES.filter((t) => counts[t]).map((t) => chip(t, LABEL[t], counts[t], `t-${t}`)).join('')}
-    ${trends ? chip('trend', 'Trends', trends, 't-trend') : ''}
-    ${view.tags.length ? '<span class="sep"></span>' : ''}
-    <div class="tagrow">${view.tags
-      .slice(0, 40)
-      .map((t) => `<button class="chip ${view.tag === t.tag ? 'on' : ''}" data-tag="${esc(t.tag)}">#${esc(t.tag)}</button>`)
-      .join('')}</div>
-    <input class="input search" type="search" placeholder="${view.board ? 'Filter this board' : 'Filter results'}" value="${esc(view.q)}">`
+    <div class="segs">
+      ${seg('', 'All', view.items.length)}
+      ${counts['long-form'] && counts['short-form'] ? seg('video', 'Videos', counts['long-form'] + counts['short-form'], 't-video') : ''}
+      ${TYPES.filter((t) => counts[t]).map((t) => seg(t, LABEL[t], counts[t], `t-${t}`)).join('')}
+      ${trends ? seg('trend', 'Trends', trends, 't-trend') : ''}
+    </div>
+    ${
+      view.tags.length
+        ? `<div class="tagmenu">
+      <button class="fbtn ${view.tag ? 'on' : ''}" data-tagbtn type="button">${view.tag ? `<span class="lbl">#${esc(view.tag)}</span><span class="x" data-clear-tag title="Clear tag">×</span>` : 'Tags'}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="tagpop ${tagOpen ? 'open' : ''}">${view.tags
+        .slice(0, 80)
+        .map((t) => `<button class="chip ${view.tag === t.tag ? 'on' : ''}" data-tag="${esc(t.tag)}">#${esc(t.tag)}${t.count ? `<span class="count">${t.count}</span>` : ''}</button>`)
+        .join('')}</div>
+    </div>`
+        : ''
+    }
+    <label class="fsearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input class="search" type="search" placeholder="${view.board ? 'Filter' : 'Filter results'}" value="${esc(view.q)}" aria-label="Filter"></label>`
   el.querySelectorAll('[data-type]').forEach((b) => (b.onclick = () => ((view.type = b.dataset.type), renderFilters(), renderGrid())))
+  const pop = el.querySelector('.tagpop')
+  const tagBtn = el.querySelector('[data-tagbtn]')
+  if (tagBtn)
+    tagBtn.onclick = (e) => {
+      if (e.target.closest('[data-clear-tag]')) {
+        view.tag = ''
+        pop.classList.remove('open')
+        renderFilters()
+        renderGrid()
+        return
+      }
+      pop.classList.toggle('open')
+    }
   el.querySelectorAll('[data-tag]').forEach(
-    (b) => (b.onclick = () => ((view.tag = view.tag === b.dataset.tag ? '' : b.dataset.tag), renderFilters(), renderGrid())),
+    (b) =>
+      (b.onclick = () => {
+        view.tag = view.tag === b.dataset.tag ? '' : b.dataset.tag
+        pop.classList.remove('open')
+        renderFilters()
+        renderGrid()
+      }),
   )
   const search = el.querySelector('.search')
   search.oninput = () => {
@@ -401,6 +429,14 @@ function renderFilters() {
     renderGrid()
   }
 }
+
+// Close the tag menu on an outside click or Escape.
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.tagmenu')) document.querySelector('.tagpop.open')?.classList.remove('open')
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.querySelector('.tagpop.open')?.classList.remove('open')
+})
 
 function visibleItems() {
   const words = view.q.toLowerCase().split(/\s+/).filter(Boolean)
