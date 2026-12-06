@@ -2,7 +2,7 @@
 // an Actor (a signed-in user, optionally through one of their API keys) and
 // checks board membership itself.
 
-import { fetchImage, fetchMeta, ITEM_TYPES, type ItemType, normalizeUrl } from './meta.ts'
+import { fetchImage, fetchMeta, ITEM_TYPES, type ItemType, normalizeUrl, VIDEO_TYPES } from './meta.ts'
 
 export interface Env {
   DB: D1Database
@@ -75,11 +75,31 @@ export function parseTags(v: unknown): string[] {
   return [...new Set(tags)].slice(0, 20)
 }
 
-function parseType(v: unknown): ItemType | null {
-  if (v === undefined || v === null || v === '') return null
-  if (typeof v === 'string' && (ITEM_TYPES as readonly string[]).includes(v.toLowerCase())) return v.toLowerCase() as ItemType
-  throw new HttpError(400, `type must be one of ${ITEM_TYPES.join(', ')}`)
+// Accepts the types plus a few spellings agents are likely to use.
+const TYPE_ALIASES: Record<string, ItemType | 'video'> = {
+  long: 'long-form', longform: 'long-form', 'long-form-video': 'long-form',
+  short: 'short-form', shortform: 'short-form', 'short-form-video': 'short-form', reel: 'short-form', reels: 'short-form', shorts: 'short-form', tiktok: 'short-form',
+  image: 'photo', photography: 'photo', design: 'graphic', graphics: 'graphic', illustration: 'graphic', posts: 'post', tweet: 'post',
+  video: 'video', videos: 'video',
 }
+
+function typeName(v: unknown): ItemType | 'video' | null {
+  if (v === undefined || v === null || v === '') return null
+  const t = typeof v === 'string' ? v.trim().toLowerCase().replace(/[\s_]+/g, '-') : ''
+  if ((ITEM_TYPES as readonly string[]).includes(t)) return t as ItemType
+  if (t in TYPE_ALIASES) return TYPE_ALIASES[t]
+  throw new HttpError(400, `type must be one of ${ITEM_TYPES.join(', ')} (or "video" to let the server pick long/short)`)
+}
+
+// For writes "video" means "a video; work out long or short from the page".
+function parseType(v: unknown, guessed: ItemType): ItemType | null {
+  const t = typeName(v)
+  if (t === 'video') return (VIDEO_TYPES as readonly string[]).includes(guessed) ? guessed : 'long-form'
+  return t
+}
+
+const parseBool = (v: unknown): boolean | null =>
+  v === undefined || v === null || v === '' ? null : v === true || v === 1 || v === '1' || v === 'true' || v === 'on'
 
 // ---------- users and keys ----------
 
@@ -382,6 +402,7 @@ interface ItemRow {
   author: string
   embed: string | null
   type: ItemType
+  trend: number
   note: string
   tags: string
   width: number | null
@@ -411,6 +432,7 @@ export function presentItem(row: ItemRow, origin: string) {
     author: row.author,
     embed: row.embed,
     type: row.type,
+    trend: !!row.trend,
     note: row.note,
     tags: JSON.parse(row.tags) as string[],
     width: row.width,
@@ -441,6 +463,7 @@ export interface ItemQuery {
   board?: string | null
   q?: string | null
   type?: string | null
+  trend?: string | boolean | null
   tag?: string | null
   limit?: string | number | null
   before?: string | null
@@ -456,12 +479,19 @@ export async function listItems(env: Env, actor: Actor, query: ItemQuery, origin
     binds.push(board.id)
   }
   if (query.type) {
-    const t = parseType(query.type)
-    if (t) {
-      where.push('i.type = ?')
-      binds.push(t)
+    // "trend" filters the trend flag; "video" matches long- and short-form.
+    const raw = query.type.trim().toLowerCase()
+    if (raw === 'trend' || raw === 'trends') where.push('i.trend = 1')
+    else {
+      const t = typeName(raw)
+      if (t === 'video') where.push("i.type IN ('long-form', 'short-form')")
+      else if (t) {
+        where.push('i.type = ?')
+        binds.push(t)
+      }
     }
   }
+  if (parseBool(query.trend)) where.push('i.trend = 1')
   if (query.tag) {
     where.push('EXISTS (SELECT 1 FROM json_each(i.tags) WHERE json_each.value = ?)')
     binds.push(parseTags(query.tag)[0] ?? '')
@@ -473,9 +503,10 @@ export async function listItems(env: Env, actor: Actor, query: ItemQuery, origin
       where.push(
         `(lower(i.title) LIKE ?1 ESCAPE '\\' OR lower(i.note) LIKE ?1 ESCAPE '\\' OR lower(i.description) LIKE ?1 ESCAPE '\\'
           OR lower(i.url) LIKE ?1 ESCAPE '\\' OR lower(i.site) LIKE ?1 ESCAPE '\\' OR lower(i.author) LIKE ?1 ESCAPE '\\'
-          OR lower(i.tags) LIKE ?1 ESCAPE '\\' OR lower(u.name) LIKE ?1 ESCAPE '\\')`.replaceAll('?1', '?'),
+          OR lower(i.tags) LIKE ?1 ESCAPE '\\' OR lower(u.name) LIKE ?1 ESCAPE '\\' OR i.type LIKE ?1 ESCAPE '\\'
+          OR (i.trend = 1 AND 'trend' LIKE ?1 ESCAPE '\\'))`.replaceAll('?1', '?'),
       )
-      binds.push(like, like, like, like, like, like, like, like)
+      binds.push(like, like, like, like, like, like, like, like, like, like)
     }
   }
   if (query.before) {
@@ -505,13 +536,91 @@ export async function boardTags(env: Env, actor: Actor, ref: string) {
   return results
 }
 
-async function cacheThumb(env: Env, itemId: string, image: string | null): Promise<string | null> {
-  if (!image) return null
-  const got = await fetchImage(image)
-  if (!got) return null
+// An image to use as an item's thumbnail: a URL to download, or bytes the
+// caller uploaded (a file, or base64 / a data: URL in JSON).
+type ImageInput = { url: string } | { bytes: ArrayBuffer }
+
+const MAX_UPLOAD = 8_000_000
+
+async function parseImage(v: unknown): Promise<ImageInput | null> {
+  if (v === undefined || v === null || v === '') return null
+  if (typeof v === 'object' && v && 'arrayBuffer' in v && typeof (v as Blob).arrayBuffer === 'function') {
+    const blob = v as Blob
+    if (blob.size > MAX_UPLOAD) throw new HttpError(413, 'Image is too large (max 8 MB)')
+    return { bytes: await blob.arrayBuffer() }
+  }
+  if (typeof v !== 'string') throw new HttpError(400, 'image must be a URL, a data: URL, base64, or an uploaded file')
+  const raw = v.trim()
+  const data = raw.match(/^data:image\/[\w.+-]+;base64,(.*)$/s)
+  if (data || (raw.length > 200 && /^[A-Za-z0-9+/=\s]+$/.test(raw))) {
+    const b64 = (data ? data[1] : raw).replace(/\s+/g, '')
+    if (b64.length > MAX_UPLOAD * 1.37) throw new HttpError(413, 'Image is too large (max 8 MB)')
+    try {
+      return { bytes: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer as ArrayBuffer }
+    } catch {
+      throw new HttpError(400, 'image is not valid base64')
+    }
+  }
+  const u = normalizeUrl(raw)
+  if (!u) throw new HttpError(400, 'image must be an http(s) URL, a data: URL, base64, or an uploaded file')
+  return { url: u.toString() }
+}
+
+// Content type and pixel size from the file header, so uploads cannot claim to
+// be something else and the mosaic knows the aspect ratio.
+function sniffImage(buf: ArrayBuffer): { type: string; width: number | null; height: number | null } | null {
+  const b = new Uint8Array(buf)
+  const dv = new DataView(buf)
+  if (b.length < 24) return null
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { type: 'image/png', width: dv.getUint32(16), height: dv.getUint32(20) }
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return { type: 'image/gif', width: dv.getUint16(6, true), height: dv.getUint16(8, true) }
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+    const kind = String.fromCharCode(b[12], b[13], b[14], b[15])
+    if (kind === 'VP8X') return { type: 'image/webp', width: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), height: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) }
+    if (kind === 'VP8 ') return { type: 'image/webp', width: dv.getUint16(26, true) & 0x3fff, height: dv.getUint16(28, true) & 0x3fff }
+    if (kind === 'VP8L') {
+      const bits = dv.getUint32(21, true)
+      return { type: 'image/webp', width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 }
+    }
+    return { type: 'image/webp', width: null, height: null }
+  }
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue }
+      const marker = b[i + 1]
+      const len = dv.getUint16(i + 2)
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        return { type: 'image/jpeg', width: dv.getUint16(i + 7), height: dv.getUint16(i + 5) }
+      }
+      i += 2 + len
+    }
+    return { type: 'image/jpeg', width: null, height: null }
+  }
+  if (String.fromCharCode(...b.slice(4, 12)).match(/^ftyp(avif|avis|heic|heix|mif1)/)) return { type: 'image/avif', width: null, height: null }
+  return null
+}
+
+interface Thumb {
+  key: string
+  image: string | null
+  width: number | null
+  height: number | null
+}
+
+async function cacheThumb(env: Env, itemId: string, input: ImageInput | null): Promise<Thumb | null> {
+  if (!input) return null
+  let bytes: ArrayBuffer
+  if ('url' in input) {
+    const got = await fetchImage(input.url)
+    if (!got) return null
+    bytes = got.body
+  } else bytes = input.bytes
+  const info = sniffImage(bytes)
+  if (!info) return null
   const key = `${itemId}-${randomToken(6)}`
-  await env.THUMBS.put(key, got.body, { httpMetadata: { contentType: got.type, cacheControl: 'public, max-age=31536000, immutable' } })
-  return key
+  await env.THUMBS.put(key, bytes, { httpMetadata: { contentType: info.type, cacheControl: 'public, max-age=31536000, immutable' } })
+  return { key, image: 'url' in input ? input.url : null, width: info.width, height: info.height }
 }
 
 export interface AddItemInput {
@@ -522,14 +631,12 @@ export interface AddItemInput {
   type?: unknown
   title?: unknown
   image?: unknown
+  image_base64?: unknown
+  trend?: unknown
 }
 
-function imageUrl(v: unknown): string | null {
-  if (v === undefined || v === null || v === '') return null
-  const u = typeof v === 'string' ? normalizeUrl(v) : null
-  if (!u) throw new HttpError(400, 'image must be an http(s) URL of an image')
-  return u.toString()
-}
+const NO_THUMB_HINT = (site: string, id: string) =>
+  `No thumbnail (${site} blocks servers from reading the page). If you can see the page in a browser, send a thumbnail: PATCH /api/items/${id} with {"image": "<og:image URL>"} or a screenshot as {"image": "data:image/png;base64,..."} (MCP: update_item).`
 
 export async function addItem(env: Env, actor: Actor, input: AddItemInput, origin: string) {
   const url = typeof input.url === 'string' ? normalizeUrl(input.url) : null
@@ -537,8 +644,8 @@ export async function addItem(env: Env, actor: Actor, input: AddItemInput, origi
   const board = await resolveBoard(env, actor, input.board)
   const note = str(input.note, 2000)
   const tags = parseTags(input.tags)
-  const typeOverride = parseType(input.type)
-  const givenImage = imageUrl(input.image)
+  const givenImage = await parseImage(input.image ?? input.image_base64)
+  const trend = parseBool(input.trend)
 
   // Same link on the same board: return the existing item (adding any new tags/note).
   const dupe = await env.DB.prepare('SELECT id, tags, note FROM items WHERE board_id = ? AND url = ?')
@@ -547,35 +654,36 @@ export async function addItem(env: Env, actor: Actor, input: AddItemInput, origi
   if (dupe) {
     const merged = [...new Set([...(JSON.parse(dupe.tags) as string[]), ...tags])].slice(0, 20)
     const mergedNote = note && !dupe.note.includes(note) ? (dupe.note ? `${dupe.note}\n${note}` : note) : dupe.note
-    await env.DB.prepare('UPDATE items SET tags = ?, note = ?, updated_at = ? WHERE id = ?')
-      .bind(JSON.stringify(merged), mergedNote, now(), dupe.id)
+    await env.DB.prepare('UPDATE items SET tags = ?, note = ?, trend = MAX(trend, ?), updated_at = ? WHERE id = ?')
+      .bind(JSON.stringify(merged), mergedNote, trend ? 1 : 0, now(), dupe.id)
       .run()
-    if (givenImage) await updateItem(env, actor, dupe.id, { image: givenImage }, origin).catch(() => undefined)
+    if (givenImage) await setThumb(env, dupe.id, givenImage).catch(() => undefined)
     return { item: await getItem(env, actor, dupe.id, origin), duplicate: true }
   }
 
   const meta = await fetchMeta(url)
-  if (givenImage) meta.image = givenImage
+  const type = parseType(input.type, meta.type) ?? meta.type
   const id = newId()
-  const thumb = await cacheThumb(env, id, meta.image)
+  // A thumbnail the agent sent wins; otherwise the page's own image.
+  const thumb = (givenImage && (await cacheThumb(env, id, givenImage))) || (await cacheThumb(env, id, meta.image ? { url: meta.image } : null))
   const at = now()
   await env.DB.prepare(
-    `INSERT INTO items (id, board_id, url, title, description, image, thumb, site, author, embed, type, note, tags,
+    `INSERT INTO items (id, board_id, url, title, description, image, thumb, site, author, embed, type, trend, note, tags,
        width, height, added_by, added_via_key, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
-      id, board.id, url.toString(), str(input.title, 300) || meta.title, meta.description, meta.image, thumb, meta.site, meta.author,
-      meta.embed, typeOverride ?? meta.type, note, JSON.stringify(tags), meta.width, meta.height, actor.user.id, actor.keyId, at, at,
+      id, board.id, url.toString(), str(input.title, 300) || meta.title, meta.description, thumb ? thumb.image : meta.image, thumb?.key ?? null,
+      meta.site, meta.author, meta.embed, type, trend ? 1 : 0, note, JSON.stringify(tags),
+      thumb?.width ?? meta.width, thumb?.height ?? meta.height, actor.user.id, actor.keyId, at, at,
     )
     .run()
   const item = await getItem(env, actor, id, origin)
   return {
     item,
     duplicate: false,
-    ...(item.thumbnail
-      ? {}
-      : { hint: `No thumbnail found (${meta.site} blocks servers from reading the page). If you can see the page, send its og:image URL as "image" with PATCH /api/items/${id} (MCP: update_item).` }),
+    ...(item.thumbnail ? {} : { hint: NO_THUMB_HINT(meta.site, id) }),
+    ...(givenImage && !thumb ? { image_error: 'The image you sent could not be used (not a JPEG, PNG, WebP, GIF or AVIF, or could not be downloaded).' } : {}),
   }
 }
 
@@ -583,29 +691,36 @@ export async function updateItem(
   env: Env,
   actor: Actor,
   id: string,
-  body: { title?: unknown; note?: unknown; tags?: unknown; type?: unknown; board?: unknown; image?: unknown },
+  body: { title?: unknown; note?: unknown; tags?: unknown; type?: unknown; board?: unknown; image?: unknown; image_base64?: unknown; trend?: unknown },
   origin: string,
 ) {
   const row = await getItemRow(env, actor, id)
   const title = body.title === undefined ? row.title : str(body.title, 300) || row.title
   const note = body.note === undefined ? row.note : str(body.note, 2000)
   const tags = body.tags === undefined ? row.tags : JSON.stringify(parseTags(body.tags))
-  const type = parseType(body.type) ?? row.type
+  const type = parseType(body.type, row.type) ?? row.type
+  const trend = parseBool(body.trend) ?? !!row.trend
   const boardId = body.board === undefined || body.board === '' ? row.board_id : (await resolveBoard(env, actor, body.board)).id
-  let image = row.image
-  let thumb = row.thumb
-  const newImage = imageUrl(body.image)
-  if (newImage && newImage !== row.image) {
-    const cached = await cacheThumb(env, id, newImage)
-    if (!cached) throw new HttpError(400, 'Could not download that image; use a direct link to a JPEG, PNG, WebP or GIF')
-    if (row.thumb) await env.THUMBS.delete(row.thumb)
-    image = newImage
-    thumb = cached
-  }
-  await env.DB.prepare('UPDATE items SET title = ?, note = ?, tags = ?, type = ?, board_id = ?, image = ?, thumb = ?, updated_at = ? WHERE id = ?')
-    .bind(title, note, tags, type, boardId, image, thumb, now(), id)
+  const newImage = await parseImage(body.image ?? body.image_base64)
+  if (newImage) await setThumb(env, id, newImage, true)
+  await env.DB.prepare('UPDATE items SET title = ?, note = ?, tags = ?, type = ?, trend = ?, board_id = ?, updated_at = ? WHERE id = ?')
+    .bind(title, note, tags, type, trend ? 1 : 0, boardId, now(), id)
     .run()
   return getItem(env, actor, id, origin)
+}
+
+// Replaces an item's thumbnail (and its stored size).
+async function setThumb(env: Env, id: string, input: ImageInput, strict = false) {
+  const thumb = await cacheThumb(env, id, input)
+  if (!thumb) {
+    if (strict) throw new HttpError(400, 'Could not use that image: send a JPEG, PNG, WebP, GIF or AVIF (a direct image URL, base64/data: URL, or file)')
+    return
+  }
+  const old = await env.DB.prepare('SELECT thumb FROM items WHERE id = ?').bind(id).first<{ thumb: string | null }>()
+  await env.DB.prepare('UPDATE items SET image = ?, thumb = ?, width = ?, height = ?, updated_at = ? WHERE id = ?')
+    .bind(thumb.image, thumb.key, thumb.width, thumb.height, now(), id)
+    .run()
+  if (old?.thumb) await env.THUMBS.delete(old.thumb)
 }
 
 export async function deleteItem(env: Env, actor: Actor, id: string) {

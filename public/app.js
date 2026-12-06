@@ -79,7 +79,20 @@ const ICON = {
     '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2"><circle cx="32" cy="32" r="24"/><path d="M32 8l9 22M56 32l-22 9M32 56l-9-22M8 32l22-9M49 15L35 33M49 49L31 35M15 49l14-18M15 15l18 14"/></svg>',
 }
 
-const TYPES = ['video', 'photo', 'graphic', 'other']
+const TYPES = ['long-form', 'short-form', 'photo', 'graphic', 'post', 'other']
+const LABEL = { 'long-form': 'Long-form', 'short-form': 'Short-form', photo: 'Photo', graphic: 'Graphic', post: 'Post', other: 'Other' }
+const isVideo = (i) => i.type === 'long-form' || i.type === 'short-form'
+const typeOptions = (selected = '') => TYPES.map((t) => `<option value="${t}" ${t === selected ? 'selected' : ''}>${LABEL[t]}</option>`).join('')
+
+// Reads a picked or pasted image file as a data: URL for the API.
+const fileToDataUrl = (file) =>
+  new Promise((resolve, reject) => {
+    if (file.size > 8_000_000) return reject(new Error('Image is too large (max 8 MB)'))
+    const r = new FileReader()
+    r.onload = () => resolve(r.result)
+    r.onerror = () => reject(new Error('Could not read that image'))
+    r.readAsDataURL(file)
+  })
 
 function modal(html, onMount) {
   const back = document.createElement('div')
@@ -119,6 +132,7 @@ function parseRoute() {
   if (parts[0] === 'keys') return { name: 'keys' }
   if (parts[0] === 'invite' && parts[1]) return { name: 'invite', token: parts[1] }
   if (parts[0] === 'connect' && parts[1]) return { name: 'connect', code: parts[1] }
+  if (parts[0] === 'search') return { name: 'search', q: parts.slice(1).join('/') }
   return { name: 'boards' }
 }
 
@@ -127,12 +141,17 @@ async function render() {
   closeLightbox()
   document.querySelectorAll('.modal-back').forEach((m) => m.remove())
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === route.name))
-  window.scrollTo(0, 0)
+  if (route.name !== 'search') {
+    window.scrollTo(0, 0)
+    const box = document.querySelector('#topsearch input')
+    if (box) box.value = ''
+  }
   try {
     if (route.name === 'board') await renderBoard(route.slug)
     else if (route.name === 'keys') await renderKeys()
     else if (route.name === 'invite') await renderInvite(route.token)
     else if (route.name === 'connect') await renderConnect(route.code)
+    else if (route.name === 'search') await renderSearch(route.q)
     else await renderBoards()
   } catch (err) {
     $app.innerHTML = `<div class="empty"><h1 class="display">Hmm.</h1><p>${esc(err.message)}</p><p><a class="btn" href="#/">Back to boards</a></p></div>`
@@ -232,7 +251,9 @@ async function renderBoard(slug) {
       <div class="extra">
         <input class="input" name="note" placeholder="Note: what's good about it (optional)">
         <input class="input" name="tags" placeholder="tags, comma separated">
-        <select class="input" name="type" style="width:auto"><option value="">Auto type</option>${TYPES.map((t) => `<option value="${t}">${t[0].toUpperCase() + t.slice(1)}</option>`).join('')}</select>
+        <select class="input" name="type" style="width:auto"><option value="">Auto type</option>${typeOptions()}</select>
+        <label class="check"><input type="checkbox" name="trend"> Trend</label>
+        <label class="btn small ghost filepick" title="Optional thumbnail: a screenshot or image">Thumbnail<input type="file" name="image" accept="image/*" hidden></label>
       </div>
     </form>
     <section class="filters" id="filters"></section>
@@ -241,18 +262,88 @@ async function renderBoard(slug) {
 
   const form = $app.querySelector('.addbar')
   form.url.addEventListener('focus', () => form.classList.add('expanded'))
-  form.onsubmit = (e) => {
+  form.image.onchange = () => form.querySelector('.filepick').classList.toggle('on', !!form.image.files[0])
+  form.onsubmit = async (e) => {
     e.preventDefault()
     const url = form.url.value.trim()
     if (!url) return
-    addLink({ url, note: form.note.value, tags: form.tags.value, type: form.type.value || undefined })
+    const input = { url, note: form.note.value, tags: form.tags.value, type: form.type.value || undefined, trend: form.trend.checked || undefined }
+    try {
+      if (form.image.files[0]) input.image = await fileToDataUrl(form.image.files[0])
+    } catch (err) {
+      return toast(err.message, true)
+    }
+    addLink(input)
     form.reset()
+    form.querySelector('.filepick').classList.remove('on')
     form.url.focus()
   }
   $app.querySelector('[data-people]').onclick = peopleModal
   $app.querySelector('[data-settings]')?.addEventListener('click', boardSettingsModal)
   renderFilters()
   renderGrid()
+}
+
+// ---------- search across boards ----------
+
+// Server-side keyword search; type words (short-form, trend…) narrow it too.
+async function renderSearch(q) {
+  const box = document.querySelector('#topsearch input')
+  if (box && document.activeElement !== box) box.value = q
+  Object.assign(view, { board: null, type: '', tag: '', q: '', pending: [], tags: [], next: null })
+  document.title = `${q || 'Search'} · Inspo Board`
+  const params = new URLSearchParams({ limit: '300' })
+  const typeWords = { trend: 'trend', trends: 'trend', video: 'video', videos: 'video', ...Object.fromEntries(TYPES.map((t) => [t, t])), 'long form': 'long-form', 'short form': 'short-form', shorts: 'short-form', reels: 'short-form' }
+  let text = q.toLowerCase().trim()
+  for (const [word, type] of Object.entries(typeWords)) {
+    const re = new RegExp(`(^|\\s)${word.replace('-', '\\-')}(?=\\s|$)`)
+    if (re.test(text)) {
+      view.type = type
+      text = text.replace(re, ' ').trim()
+      break
+    }
+  }
+  if (text) params.set('q', text)
+  if (view.type) params.set('type', view.type)
+  const { items, next_before } = q.trim() ? await api(`/items?${params}`) : { items: [], next_before: null }
+  view.items = items
+  view.next = null
+  const tagCounts = {}
+  for (const i of items) for (const t of i.tags) tagCounts[t] = (tagCounts[t] || 0) + 1
+  view.tags = Object.entries(tagCounts).sort((a, b) => b[1] - a[1]).map(([tag, count]) => ({ tag, count }))
+  $app.innerHTML = `
+    <section class="board-head"><div>
+      <div class="eyebrow">Search all boards</div>
+      <h1 class="display">${q.trim() ? `“${esc(q.trim())}”` : 'Search'}</h1>
+      <div class="desc">${q.trim() ? `${items.length}${next_before ? '+' : ''} ${items.length === 1 ? 'match' : 'matches'} across your boards` : 'Type keywords above: words from titles, notes, tags, sites or people. Add a type (long-form, short-form, photo, graphic, post) or “trend” to narrow it.'}</div>
+    </div></section>
+    <section class="filters" id="filters"></section>
+    <section id="grid"></section>
+    <div id="more"></div>`
+  if (items.length) renderFilters()
+  if (q.trim()) renderGrid()
+}
+
+{
+  const form = document.getElementById('topsearch')
+  let timer
+  const go = () => {
+    const q = form.q.value.trim()
+    const target = `#/search/${encodeURIComponent(q)}`
+    if (location.hash !== target) location.hash = target
+  }
+  form.onsubmit = (e) => (e.preventDefault(), clearTimeout(timer), go())
+  form.q.oninput = () => {
+    clearTimeout(timer)
+    if (state.route?.name === 'search' || form.q.value.trim().length > 2) timer = setTimeout(go, 350)
+  }
+  // "/" focuses search, like most sites.
+  document.addEventListener('keydown', (e) => {
+    if (e.key === '/' && !e.target.closest('input, textarea, select, [contenteditable]') && !lightboxEl) {
+      e.preventDefault()
+      form.q.focus()
+    }
+  })
 }
 
 async function addLink(input) {
@@ -286,17 +377,20 @@ function renderFilters() {
   const el = document.getElementById('filters')
   if (!el) return
   const counts = Object.fromEntries(TYPES.map((t) => [t, view.items.filter((i) => i.type === t).length]))
+  const trends = view.items.filter((i) => i.trend).length
+  const chip = (key, label, n, cls = '') =>
+    `<button class="chip ${cls} ${view.type === key ? 'on' : ''}" data-type="${key}">${cls ? '<span class="dot"></span>' : ''}${label} <span class="count">${n}</span></button>`
   el.innerHTML = `
-    <button class="chip ${view.type === '' ? 'on' : ''}" data-type="">All <span class="count">${view.items.length}</span></button>
-    ${TYPES.filter((t) => counts[t])
-      .map((t) => `<button class="chip t-${t} ${view.type === t ? 'on' : ''}" data-type="${t}"><span class="dot"></span>${t[0].toUpperCase() + t.slice(1)} <span class="count">${counts[t]}</span></button>`)
-      .join('')}
+    ${chip('', 'All', view.items.length)}
+    ${counts['long-form'] && counts['short-form'] ? chip('video', 'Videos', counts['long-form'] + counts['short-form'], 't-video') : ''}
+    ${TYPES.filter((t) => counts[t]).map((t) => chip(t, LABEL[t], counts[t], `t-${t}`)).join('')}
+    ${trends ? chip('trend', 'Trends', trends, 't-trend') : ''}
     ${view.tags.length ? '<span class="sep"></span>' : ''}
     <div class="tagrow">${view.tags
       .slice(0, 40)
       .map((t) => `<button class="chip ${view.tag === t.tag ? 'on' : ''}" data-tag="${esc(t.tag)}">#${esc(t.tag)}</button>`)
       .join('')}</div>
-    <input class="input search" type="search" placeholder="Search this board" value="${esc(view.q)}">`
+    <input class="input search" type="search" placeholder="${view.board ? 'Filter this board' : 'Filter results'}" value="${esc(view.q)}">`
   el.querySelectorAll('[data-type]').forEach((b) => (b.onclick = () => ((view.type = b.dataset.type), renderFilters(), renderGrid())))
   el.querySelectorAll('[data-tag]').forEach(
     (b) => (b.onclick = () => ((view.tag = view.tag === b.dataset.tag ? '' : b.dataset.tag), renderFilters(), renderGrid())),
@@ -311,37 +405,38 @@ function renderFilters() {
 function visibleItems() {
   const words = view.q.toLowerCase().split(/\s+/).filter(Boolean)
   return view.items.filter((i) => {
-    if (view.type && i.type !== view.type) return false
+    if (view.type === 'trend' ? !i.trend : view.type === 'video' ? !isVideo(i) : view.type && i.type !== view.type) return false
     if (view.tag && !i.tags.includes(view.tag)) return false
     if (words.length) {
-      const hay = [i.title, i.note, i.site, i.author, i.url, i.description, i.added_by.name, ...i.tags].join(' ').toLowerCase()
+      const hay = [i.title, i.note, i.site, i.author, i.url, i.description, i.added_by.name, i.type, i.trend ? 'trend' : '', i.board.name, ...i.tags].join(' ').toLowerCase()
       return words.every((w) => hay.includes(w))
     }
     return true
   })
 }
 
-const aspect = (i) => previewEmbed(i)?.ratio ?? (i.width && i.height ? i.height / i.width : i.type === 'video' ? 9 / 16 : i.thumbnail ? 1.25 : 0.7)
+const aspect = (i) => previewEmbed(i)?.ratio ?? (i.width && i.height ? i.height / i.width : i.type === 'short-form' ? 16 / 9 : i.type === 'long-form' ? 9 / 16 : i.thumbnail ? 1.25 : 0.7)
 
 // Sites that block our server still embed fine in the viewer's browser, so
 // cards without a thumbnail show the site's own embed as the preview.
 function previewEmbed(i) {
   if (i.thumbnail || !i.embed) return null
   if (/instagram\.com/.test(i.embed)) return { src: i.embed, ratio: 1.6 }
-  if (/tiktok\.com/.test(i.embed)) return { src: i.embed.replace('autoplay=1', 'autoplay=0'), ratio: 16 / 9 }
   if (/behance\.net/.test(i.embed)) return { src: i.embed, ratio: 316 / 404 }
   return null
 }
 
 function cardHtml(i) {
-  const badge = `<span class="badge t-${i.type}"><span class="dot"></span>${i.type}</span>`
+  // Mosaic tiles stay clean: the type label shows on hover, trends keep a mark.
+  const badge = `<span class="badge t-${i.type}"><span class="dot"></span>${LABEL[i.type] ?? i.type}</span>${i.trend ? '<span class="trend-mark" title="Trend">Trend</span>' : ''}`
   const flag = i.note ? `<span class="note-flag" title="Has a note">${ICON.note}</span>` : ''
+  const where = view.board ? '' : `${esc(i.board.name)}<span>·</span>`
   const pe = previewEmbed(i)
   if (pe) {
     return `<article class="card embed-card" tabindex="0" data-id="${i.id}">
       <div class="embed-box" style="padding-top:${(pe.ratio * 100).toFixed(2)}%"><iframe src="${esc(pe.src)}" loading="lazy" tabindex="-1" scrolling="no" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
       ${badge}${flag}<div class="overlay"><div class="title">${esc(i.title)}</div>
-      <div class="byline">${esc(i.site)}<span>·</span>${esc(i.added_by.name)}<span>·</span>${ago(i.created_at)}</div></div></article>`
+      <div class="byline">${where}${esc(i.site)}<span>·</span>${esc(i.added_by.name)}<span>·</span>${ago(i.created_at)}</div></div></article>`
   }
   if (!i.thumbnail) {
     return `<article class="card textual t-${i.type}" tabindex="0" data-id="${i.id}">${badge}${flag}
@@ -350,15 +445,15 @@ function cardHtml(i) {
   }
   return `<article class="card" tabindex="0" data-id="${i.id}">
     <img src="${esc(i.thumbnail)}" alt="${esc(i.title)}" loading="lazy" decoding="async" ${i.width && i.height ? `width="${i.width}" height="${i.height}"` : ''} onerror="this.closest('.card').dataset.broken=1;this.style.minHeight='160px';this.style.opacity=0">
-    ${i.type === 'video' ? `<span class="play">${ICON.play}</span>` : ''}${badge}${flag}
+    ${isVideo(i) ? `<span class="play">${ICON.play}</span>` : ''}${badge}${flag}
     <div class="overlay"><div class="title">${esc(i.title)}</div>
-      <div class="byline">${esc(i.site)}<span>·</span>${esc(i.added_by.name)}<span>·</span>${ago(i.created_at)}</div></div>
+      <div class="byline">${where}${esc(i.site)}<span>·</span>${esc(i.added_by.name)}<span>·</span>${ago(i.created_at)}</div></div>
   </article>`
 }
 
 function columnCount() {
   const w = document.getElementById('grid')?.clientWidth || window.innerWidth
-  return Math.max(2, Math.min(7, Math.floor(w / 270)))
+  return Math.max(2, Math.min(9, Math.floor(w / 210)))
 }
 
 let lastCols = 0
@@ -387,7 +482,7 @@ function renderGrid() {
   for (const i of items) {
     const c = cols.reduce((a, b) => (b.h < a.h ? b : a))
     c.html.push(cardHtml(i))
-    c.h += aspect(i) + 0.06
+    c.h += aspect(i) + 0.02
   }
   grid.innerHTML = `<div class="masonry">${cols.map((c) => `<div class="col">${c.html.join('')}</div>`).join('')}</div>`
   grid.querySelectorAll('.card[data-id]').forEach((card) => {
@@ -416,6 +511,23 @@ function renderMore() {
 
 window.addEventListener('resize', () => {
   if (state.route?.name === 'board' && columnCount() !== lastCols) renderGrid()
+})
+
+// Paste a screenshot while an item is open to make it the thumbnail.
+document.addEventListener('paste', async (e) => {
+  const open = lightboxEl?.dataset.id
+  const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'))
+  if (!open || !file || e.target.closest('input[type=url], input[name=title], textarea')) return
+  e.preventDefault()
+  try {
+    const { item } = await api(`/items/${open}`, { method: 'PATCH', body: { image: await fileToDataUrl(file) } })
+    view.items = view.items.map((x) => (x.id === item.id ? item : x))
+    renderGrid()
+    openLightbox(item.id)
+    toast('Thumbnail updated')
+  } catch (err) {
+    toast(err.message, true)
+  }
 })
 
 // Paste a link anywhere on a board to add it.
@@ -467,18 +579,23 @@ function openLightbox(id, editing = false) {
         <label class="field">Title<input class="input" name="title" value="${esc(i.title)}" maxlength="300"></label>
         <label class="field">Note<textarea class="input" name="note" rows="5" placeholder="What's good about it">${esc(i.note)}</textarea></label>
         <label class="field">Tags<input class="input" name="tags" value="${esc(i.tags.join(', '))}" placeholder="comma separated"></label>
-        <label class="field">Thumbnail image URL <span class="faint">(optional: replaces the preview)</span><input class="input" name="image" type="url" placeholder="https://…jpg"></label>
-        <label class="field">Type<select class="input" name="type">${TYPES.map((t) => `<option ${t === i.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <div class="field">Thumbnail <span class="faint">(optional: replaces the picture; you can also paste a screenshot while viewing)</span>
+          <div style="display:flex;gap:8px"><input class="input" name="image" type="url" placeholder="Image URL"><label class="btn filepick">Upload<input type="file" name="imagefile" accept="image/*" hidden></label></div></div>
+        <div style="display:flex;gap:12px;align-items:end">
+          <label class="field" style="flex:1">Type<select class="input" name="type">${typeOptions(i.type)}</select></label>
+          <label class="check" style="height:42px"><input type="checkbox" name="trend" ${i.trend ? 'checked' : ''}> Trend</label>
+        </div>
         ${state.boards.length > 1 ? `<label class="field">Board<select class="input" name="board">${state.boards.map((b) => `<option value="${esc(b.slug)}" ${b.slug === i.board.slug ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>` : ''}
         <div class="side-actions"><button type="button" class="btn ghost" data-cancel>Cancel</button><button class="btn primary">Save</button></div>
       </form>`
-    : `<div><div class="eyebrow" style="display:flex;gap:8px;align-items:center"><span class="dot t-${i.type}"></span>${esc(i.type)} · ${esc(i.site)}</div></div>
+    : `<div><div class="eyebrow" style="display:flex;gap:8px;align-items:center"><span class="dot t-${i.type}"></span>${esc(LABEL[i.type] ?? i.type)}${i.trend ? ' · <span class="trend-text">Trend</span>' : ''} · ${esc(i.site)}</div></div>
        <h2>${esc(i.title)}</h2>
        ${i.note ? `<div class="note">${esc(i.note)}</div>` : ''}
        ${i.tags.length ? `<div class="tags">${i.tags.map((t) => `<button class="tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
        ${i.description ? `<div class="desc-text">${esc(i.description)}</div>` : ''}
        <dl class="kv">
          ${i.author ? `<dt>By</dt><dd>${esc(i.author)}</dd>` : ''}
+         ${view.board ? '' : `<dt>Board</dt><dd><a href="#/b/${encodeURIComponent(i.board.slug)}">${esc(i.board.name)}</a></dd>`}
          <dt>Added</dt><dd>${esc(i.added_by.name)}${i.added_via ? ` via <span title="API key">${esc(i.added_via.key_name || 'agent')}</span>` : ''} · ${ago(i.created_at)}</dd>
          <dt>Link</dt><dd><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))}</a></dd>
        </dl>
@@ -490,6 +607,7 @@ function openLightbox(id, editing = false) {
        </div>`
   lightboxEl = document.createElement('div')
   lightboxEl.className = 'lightbox'
+  lightboxEl.dataset.id = i.id
   lightboxEl.innerHTML = `
     <div class="stage">
       <button class="btn close ghost" aria-label="Close">${ICON.x}</button>
@@ -526,14 +644,14 @@ function openLightbox(id, editing = false) {
   lightboxEl.querySelector('[data-copy]')?.addEventListener('click', () => copy(i.url, 'Link copied'))
   lightboxEl.querySelector('[data-cancel]')?.addEventListener('click', () => openLightbox(i.id))
   lightboxEl.querySelector('[data-delete]')?.addEventListener('click', async () => {
-    if (!(await confirmModal('Delete this item?', `“${i.title}” will be removed from ${view.board.name} for everyone.`))) return
+    if (!(await confirmModal('Delete this item?', `“${i.title}” will be removed from ${i.board.name} for everyone.`))) return
     try {
       await api(`/items/${i.id}`, { method: 'DELETE' })
       view.items = view.items.filter((x) => x.id !== i.id)
       closeLightbox()
       renderFilters()
       renderGrid()
-      refreshTags()
+      if (view.board) refreshTags()
       toast('Deleted')
     } catch (err) {
       toast(err.message, true)
@@ -541,15 +659,17 @@ function openLightbox(id, editing = false) {
   })
   const form = lightboxEl.querySelector('form.edit')
   if (form) {
+    form.imagefile.onchange = () => form.querySelector('.filepick').classList.toggle('on', !!form.imagefile.files[0])
     form.title.focus()
     form.onsubmit = async (e) => {
       e.preventDefault()
-      const body = { title: form.title.value, note: form.note.value, tags: form.tags.value, type: form.type.value }
-      if (form.image.value.trim()) body.image = form.image.value.trim()
+      const body = { title: form.title.value, note: form.note.value, tags: form.tags.value, type: form.type.value, trend: form.trend.checked }
       if (form.board) body.board = form.board.value
       try {
+        if (form.imagefile.files[0]) body.image = await fileToDataUrl(form.imagefile.files[0])
+        else if (form.image.value.trim()) body.image = form.image.value.trim()
         const { item } = await api(`/items/${i.id}`, { method: 'PATCH', body })
-        if (item.board.slug !== view.board.slug) {
+        if (view.board && item.board.slug !== view.board.slug) {
           view.items = view.items.filter((x) => x.id !== i.id)
           closeLightbox()
           toast(`Moved to ${item.board.name}`)
@@ -559,8 +679,8 @@ function openLightbox(id, editing = false) {
         }
         renderFilters()
         renderGrid()
-        refreshTags()
-        if (item.board.slug === view.board.slug) openLightbox(i.id)
+        if (view.board) refreshTags()
+        if (!view.board || item.board.slug === view.board.slug) openLightbox(i.id)
       } catch (err) {
         toast(err.message, true)
       }

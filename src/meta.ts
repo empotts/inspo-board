@@ -1,8 +1,11 @@
 // Turns a URL into a title, thumbnail, embed and a guessed type, using oEmbed
 // where a site offers it without a key, and OpenGraph tags otherwise.
 
-export type ItemType = 'video' | 'photo' | 'graphic' | 'other'
-export const ITEM_TYPES: readonly ItemType[] = ['video', 'photo', 'graphic', 'other']
+// The format of a saved item. A trend is a separate flag on the item, since a
+// trend can be any format.
+export type ItemType = 'long-form' | 'short-form' | 'photo' | 'graphic' | 'post' | 'other'
+export const ITEM_TYPES: readonly ItemType[] = ['long-form', 'short-form', 'photo', 'graphic', 'post', 'other']
+export const VIDEO_TYPES: readonly ItemType[] = ['long-form', 'short-form']
 
 export interface Meta {
   url: string
@@ -92,18 +95,30 @@ function embedFor(url: URL): string | null {
   return null
 }
 
-export function guessType(url: URL, og: { type?: string; contentType?: string; hasVideo?: boolean }): ItemType {
+const POST_HOSTS = ['x.com', 'twitter.com', 'threads.net', 'bsky.app', 'linkedin.com', 'facebook.com', 'reddit.com', 'tumblr.com', 'mastodon.social']
+const SHORT_HOSTS = ['tiktok.com', 'vm.tiktok.com']
+
+export function guessType(
+  url: URL,
+  og: { type?: string; contentType?: string; hasVideo?: boolean; width?: number | null; height?: number | null },
+): ItemType {
   const host = hostOf(url)
+  const path = url.pathname
+  const vertical = !!(og.width && og.height && og.height > og.width)
   if (og.contentType?.startsWith('image/')) return 'photo'
-  if (og.contentType?.startsWith('video/')) return 'video'
-  if (onHost(host, VIDEO_HOSTS)) return 'video'
-  if (host === 'instagram.com') return /\/(reel|reels|tv)\//.test(url.pathname) ? 'video' : 'photo'
+  if (og.contentType?.startsWith('video/')) return vertical ? 'short-form' : 'long-form'
+  if (onHost(host, SHORT_HOSTS)) return 'short-form'
+  if (onHost(host, ['youtube.com', 'youtu.be']) && path.startsWith('/shorts/')) return 'short-form'
+  if (host === 'instagram.com') return /\/(reel|reels)\//.test(path) ? 'short-form' : /\/tv\//.test(path) ? 'long-form' : 'post'
+  if (host === 'facebook.com' && /\/reel\//.test(path)) return 'short-form'
+  if (onHost(host, VIDEO_HOSTS)) return vertical ? 'short-form' : 'long-form'
   if (onHost(host, GRAPHIC_HOSTS)) return 'graphic'
   if (onHost(host, PHOTO_HOSTS)) return 'photo'
-  if (og.type?.startsWith('video') || og.hasVideo) return 'video'
-  if (/\.(jpe?g|png|webp|avif|gif|heic|tiff?)$/i.test(url.pathname)) return 'photo'
-  if (/\.(svg|ai|psd|pdf)$/i.test(url.pathname)) return 'graphic'
-  if (/\.(mp4|mov|webm|m4v)$/i.test(url.pathname)) return 'video'
+  if (onHost(host, POST_HOSTS)) return 'post'
+  if (og.type?.startsWith('video') || og.hasVideo) return vertical ? 'short-form' : 'long-form'
+  if (/\.(jpe?g|png|webp|avif|gif|heic|tiff?)$/i.test(path)) return 'photo'
+  if (/\.(svg|ai|psd|pdf)$/i.test(path)) return 'graphic'
+  if (/\.(mp4|mov|webm|m4v)$/i.test(path)) return 'long-form'
   return 'other'
 }
 
@@ -319,6 +334,8 @@ export async function fetchMeta(input: URL): Promise<Meta> {
     type: og?.meta['og:type'],
     contentType,
     hasVideo: !!(og?.meta['og:video'] || og?.meta['og:video:url'] || og?.meta['twitter:player']),
+    width: meta.width,
+    height: meta.height,
   })
   if (!meta.title || /^(tiktok - make your day|instagram|pinterest|dribbble|behance)$/i.test(meta.title)) meta.title = fallbackTitle(input, meta.site)
   return meta

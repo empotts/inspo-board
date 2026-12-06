@@ -89,7 +89,7 @@ export async function handleApi(
       if (b && c === 'items' && !d) {
         if (method === 'GET') {
           const q = url.searchParams
-          const res = await core.listItems(env, actor, { board: b, q: q.get('q'), type: q.get('type'), tag: q.get('tag'), limit: q.get('limit'), before: q.get('before') }, origin)
+          const res = await core.listItems(env, actor, { board: b, q: q.get('q'), type: q.get('type'), trend: q.get('trend'), tag: q.get('tag'), limit: q.get('limit'), before: q.get('before') }, origin)
           return json({ ...res, board: res.board && absolutize(res.board, origin) })
         }
         if (method === 'POST') return addItem(env, actor, { ...(await body(request)), board: b }, origin)
@@ -120,7 +120,7 @@ export async function handleApi(
     if (a === 'items') {
       if (!b && method === 'GET') {
         const q = url.searchParams
-        const res = await core.listItems(env, actor, { board: q.get('board'), q: q.get('q'), type: q.get('type'), tag: q.get('tag'), limit: q.get('limit'), before: q.get('before') }, origin)
+        const res = await core.listItems(env, actor, { board: q.get('board'), q: q.get('q'), type: q.get('type'), trend: q.get('trend'), tag: q.get('tag'), limit: q.get('limit'), before: q.get('before') }, origin)
         return json({ ...res, board: res.board && absolutize(res.board, origin) })
       }
       if (!b && method === 'POST') return addItem(env, actor, await body(request), origin)

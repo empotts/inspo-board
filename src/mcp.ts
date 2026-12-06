@@ -9,7 +9,9 @@ import { absolutize } from './routes.ts'
 
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 
-const TYPE_ENUM = ['video', 'photo', 'graphic', 'other']
+const TYPE_ENUM = ['long-form', 'short-form', 'photo', 'graphic', 'post', 'other']
+const IMAGE_DESC =
+  'Thumbnail. If you are looking at the page in a browser, always send one: the og:image URL, or a screenshot of the post/media as a data:image/png;base64,... URL (max 8 MB). Needed for Instagram, TikTok, Behance and Dribbble, which block the server.'
 
 const TOOLS = [
   {
@@ -17,7 +19,8 @@ const TOOLS = [
     title: 'Add a link to a board',
     description:
       'Save a link (YouTube, Vimeo, TikTok, Instagram, Pinterest, Behance, Dribbble, an image, any page) to an inspiration board. ' +
-      'The server fetches the title and thumbnail and guesses the type, so only url is required. ' +
+      'The server fetches the title and thumbnail and guesses the type (long-form or short-form video, photo, graphic, post, other), so only url is required. ' +
+      'If you found the link while browsing, also send image (og:image URL or a screenshot) so the board shows a thumbnail. ' +
       'board may be omitted when the user has a single board. Adding a link already on the board returns the existing item.',
     inputSchema: {
       type: 'object',
@@ -26,8 +29,9 @@ const TOOLS = [
         board: { type: 'string', description: 'Board slug or name (see list_boards)' },
         note: { type: 'string', description: 'Why it is inspiring: what to take from it (lighting, edit, colour, framing...)' },
         tags: { type: 'array', items: { type: 'string' }, description: 'Short lowercase tags, e.g. ["golden-hour", "handheld"]' },
-        type: { type: 'string', enum: TYPE_ENUM, description: 'Override the guessed type' },
-        image: { type: 'string', description: 'Thumbnail image URL. Only needed if you can see the page and the server cannot (Instagram, Behance, Dribbble block servers)' },
+        type: { type: 'string', enum: TYPE_ENUM, description: 'Override the guessed type. long-form = regular video, short-form = TikTok/Reels/Shorts, post = social post' },
+        trend: { type: 'boolean', description: 'Mark as a trend (a format, sound, edit style or meme going around)' },
+        image: { type: 'string', description: IMAGE_DESC },
         title: { type: 'string', description: 'Only if better than the page title' },
       },
       required: ['url'],
@@ -66,7 +70,7 @@ const TOOLS = [
       properties: {
         query: { type: 'string' },
         board: { type: 'string', description: 'Limit to one board (slug or name)' },
-        type: { type: 'string', enum: TYPE_ENUM },
+        type: { type: 'string', enum: [...TYPE_ENUM, 'video', 'trend'], description: 'video = long-form or short-form; trend = items flagged as trends' },
         tag: { type: 'string' },
         limit: { type: 'number', description: 'Max results (default 20, max 100)' },
       },
@@ -76,7 +80,7 @@ const TOOLS = [
   {
     name: 'update_item',
     title: 'Edit an item',
-    description: 'Change the title, note, tags (replaces them), type, board or thumbnail image of a saved item.',
+    description: 'Change the title, note, tags (replaces them), type, trend flag, board or thumbnail of a saved item.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -86,7 +90,8 @@ const TOOLS = [
         tags: { type: 'array', items: { type: 'string' } },
         type: { type: 'string', enum: TYPE_ENUM },
         board: { type: 'string', description: 'Move to this board' },
-        image: { type: 'string', description: 'New thumbnail image URL' },
+        trend: { type: 'boolean' },
+        image: { type: 'string', description: IMAGE_DESC },
       },
       required: ['id'],
     },
@@ -118,6 +123,7 @@ function brief(item: core.Item) {
     url: item.url,
     title: item.title,
     type: item.type,
+    trend: item.trend || undefined,
     site: item.site,
     author: item.author || undefined,
     note: item.note || undefined,
