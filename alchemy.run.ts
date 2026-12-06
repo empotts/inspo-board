@@ -19,6 +19,12 @@ export const Thumbs = Cloudflare.R2.Bucket(
   })),
 )
 
+// Custom domains (prod only) on the pottsshotts.com zone. The workers.dev URLs
+// keep working too, so keys and MCP configs made before the move still work.
+const ZONE_ID = 'be4024e516e183015105d2286358a38c' // pottsshotts.com
+const WEB_HOST = 'board.pottsshotts.com'
+const API_HOST = 'board-api.pottsshotts.com'
+
 // Public API for agents: REST + MCP + /llms.txt, authenticated by API keys.
 // Separate Worker because the web app sits behind Cloudflare Access.
 export const Api = Cloudflare.Worker(
@@ -27,7 +33,8 @@ export const Api = Cloudflare.Worker(
     name: stack.stage === 'prod' ? 'inspo-board-api' : undefined,
     main: './src/api.ts',
     compatibility: { date: '2025-09-24' },
-    env: { DB: Database, THUMBS: Thumbs },
+    domain: stack.stage === 'prod' ? { name: API_HOST, zoneId: ZONE_ID } : undefined,
+    env: { DB: Database, THUMBS: Thumbs, ...(stack.stage === 'prod' ? { WEB_URL: `https://${WEB_HOST}` } : {}) },
   })),
 )
 
@@ -60,6 +67,7 @@ export const Web = Cloudflare.Worker(
     name: stack.stage === 'prod' ? 'inspo-board' : undefined,
     main: './src/web.ts',
     compatibility: { date: '2025-09-24' },
+    domain: stack.stage === 'prod' ? { name: WEB_HOST, zoneId: ZONE_ID } : undefined,
     assets: { directory: './public', runWorkerFirst: false },
     env: { DB: Database, THUMBS: Thumbs, API_URL: api.url.as<string>(), ACCESS_AUD: access.aud, ACCESS_TEAM_DOMAIN },
     access: WebAccess,
@@ -67,6 +75,24 @@ export const Web = Cloudflare.Worker(
     }
   }),
 )
+
+// Cloudflare's Browser Integrity Check (on for the zone) rejects some agent
+// HTTP clients, e.g. Python's urllib, with "error code: 1010". The API is for
+// agents, so turn it off on the API hostname only. This owns the zone's
+// configuration-rules phase, which had no rules before.
+export const ApiConfigRules = Cloudflare.Ruleset.Ruleset('ApiConfigRules', {
+  zone: { zoneId: ZONE_ID } as unknown as Cloudflare.Zone.Zone,
+  phase: 'http_config_settings',
+  name: 'inspo-board config rules',
+  rules: [
+    {
+      description: 'inspo-board API: no browser integrity check for agents',
+      expression: `http.host eq "${API_HOST}"`,
+      action: 'set_config',
+      actionParameters: { bic: false },
+    },
+  ],
+})
 
 export default Alchemy.Stack(
   'inspo-board',
@@ -76,6 +102,7 @@ export default Alchemy.Stack(
     yield* Thumbs
     const api = yield* Api
     const web = yield* Web
+    if ((yield* Alchemy.Stack).stage === 'prod') yield* ApiConfigRules
     return {
       databaseId: database.databaseId.as<string>(),
       web: web.url.as<string>(),

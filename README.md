@@ -4,6 +4,8 @@ Shared inspiration boards for video, photo and graphic references. Multi-user, a
 
 Stack: Cloudflare Workers + D1 + R2, deployed with Alchemy.
 
+Prod: web https://board.pottsshotts.com, API https://board-api.pottsshotts.com (the old `*.workers.dev` URLs still work, but Cloudflare blocks some agent HTTP clients there; a configuration rule turns off Browser Integrity Check on the API hostname).
+
 ## How it fits together
 
 Two Workers share one D1 database and one R2 bucket:
