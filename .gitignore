@@ -1,0 +1,6 @@
+node_modules
+.alchemy
+.wrangler
+.dev-data
+.env*
+!.env*.example
