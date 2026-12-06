@@ -16,8 +16,14 @@ async function api(path, { method = 'GET', body } = {}) {
     credentials: 'same-origin',
   })
   if (res.status === 401 || (res.redirected && !res.url.includes('/api/'))) {
-    location.reload()
-    throw new Error('Signed out')
+    // Reload once to let Cloudflare Access sign the person in again; never loop.
+    let last = 0
+    try { last = Number(sessionStorage.getItem('reauth-at')) || 0 } catch {}
+    if (Date.now() - last > 30_000) {
+      try { sessionStorage.setItem('reauth-at', String(Date.now())) } catch {}
+      location.reload()
+    }
+    throw Object.assign(new Error('Your sign-in did not reach the app.'), { signedOut: true })
   }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { data, status: res.status })
@@ -112,6 +118,7 @@ function parseRoute() {
   if (parts[0] === 'b' && parts[1]) return { name: 'board', slug: parts[1] }
   if (parts[0] === 'keys') return { name: 'keys' }
   if (parts[0] === 'invite' && parts[1]) return { name: 'invite', token: parts[1] }
+  if (parts[0] === 'connect' && parts[1]) return { name: 'connect', code: parts[1] }
   return { name: 'boards' }
 }
 
@@ -125,6 +132,7 @@ async function render() {
     if (route.name === 'board') await renderBoard(route.slug)
     else if (route.name === 'keys') await renderKeys()
     else if (route.name === 'invite') await renderInvite(route.token)
+    else if (route.name === 'connect') await renderConnect(route.code)
     else await renderBoards()
   } catch (err) {
     $app.innerHTML = `<div class="empty"><h1 class="display">Hmm.</h1><p>${esc(err.message)}</p><p><a class="btn" href="#/">Back to boards</a></p></div>`
@@ -707,6 +715,45 @@ async function renderInvite(token) {
   }
 }
 
+// ---------- agent connect approval ----------
+
+async function renderConnect(code) {
+  document.title = 'Connect an agent · Inspo Board'
+  let info
+  try {
+    info = await api(`/connect/${encodeURIComponent(code)}`)
+  } catch (err) {
+    $app.innerHTML = `<div class="invite-card"><h1 class="display">Code expired.</h1><p class="muted">${esc(err.message)}</p><div><a class="btn" href="#/keys">Agents &amp; keys</a></div></div>`
+    return
+  }
+  if (info.status !== 'pending') {
+    $app.innerHTML = `<div class="invite-card"><h1 class="display">Already ${esc(info.status)}.</h1><p class="muted">This request for <strong>${esc(info.agent_name)}</strong> was already handled.</p><div><a class="btn" href="#/keys">Agents &amp; keys</a></div></div>`
+    return
+  }
+  $app.innerHTML = `<div class="invite-card">
+    <div class="eyebrow">Connect an agent</div>
+    <h1 class="display"><em>${esc(info.agent_name)}</em> wants to save to your boards</h1>
+    <p class="muted">Check that your agent shows this code:</p>
+    <div class="serif" style="font-size:44px;letter-spacing:.08em">${esc(info.user_code)}</div>
+    <p class="muted">It will be able to add, edit and search items on the boards you're a member of, as ${esc(state.user.name)}. It gets its own key, which you can revoke any time.</p>
+    <form style="display:grid;gap:14px;text-align:left" data-connect>
+      <label class="field">Key name<input class="input" name="name" value="${esc(info.agent_name)}" maxlength="60"></label>
+      <div style="display:flex;gap:8px;justify-content:center"><button type="button" class="btn ghost" data-deny>Deny</button><button class="btn primary">Approve</button></div>
+    </form></div>`
+  const decide = async (approve) => {
+    try {
+      await api(`/connect/${encodeURIComponent(code)}`, { method: 'POST', body: { approve, name: $app.querySelector('[name=name]').value } })
+      $app.innerHTML = approve
+        ? `<div class="invite-card"><h1 class="display">Connected.</h1><p class="muted">Your agent picks up its key within a few seconds. You can close this page, or see it under <a href="#/keys">Agents &amp; keys</a>.</p></div>`
+        : `<div class="invite-card"><h1 class="display">Denied.</h1><p class="muted">The agent got nothing.</p></div>`
+    } catch (err) {
+      toast(err.message, true)
+    }
+  }
+  $app.querySelector('[data-connect]').onsubmit = (e) => (e.preventDefault(), decide(true))
+  $app.querySelector('[data-deny]').onclick = () => decide(false)
+}
+
 // ---------- keys / agent setup ----------
 
 function agentSnippet(key, boards) {
@@ -760,15 +807,24 @@ async function renderKeys() {
 
       <div class="panel">
         <h2>Connect an agent</h2>
-        <p class="hint">Paste one of these into your agent's instructions or MCP settings. ${active.length ? '' : 'Create a key first; it fills in below.'}</p>
+        <p class="hint">Easiest: give your agent the one-line prompt or the skill. It connects itself and sends you a link to approve; no key to copy. MCP apps with sign-in support only need the URL. The tabs marked “key” use a key you create above.</p>
         <div class="tabs">
-          <button class="chip on" data-tab="prompt">Agent instructions</button>
-          <button class="chip" data-tab="mcp">Claude Code MCP</button>
-          <button class="chip" data-tab="json">MCP JSON</button>
-          <button class="chip" data-tab="curl">curl</button>
+          <button class="chip on" data-tab="self">One-line prompt</button>
+          <button class="chip" data-tab="skill">Skill</button>
+          <button class="chip" data-tab="oauth">MCP (sign in)</button>
+          <button class="chip" data-tab="prompt">Instructions + key</button>
+          <button class="chip" data-tab="mcp">MCP + key</button>
+          <button class="chip" data-tab="json">MCP JSON + key</button>
+          <button class="chip" data-tab="curl">curl + key</button>
         </div>
         <div class="code-wrap"><pre class="code" id="snippet"></pre><button class="btn small" data-copy-snippet>Copy</button></div>
         <p class="faint" style="margin:12px 0 0;font-size:12.5px">API: <code>${esc(state.apiUrl)}</code> · Docs for agents: <a href="${esc(state.apiUrl)}/llms.txt" target="_blank" rel="noopener">${esc(state.apiUrl)}/llms.txt</a></p>
+      </div>
+
+      <div class="panel">
+        <h2>Approve a code</h2>
+        <p class="hint">Your agent gave you a code instead of a link? Enter it here.</p>
+        <form class="inline-form" data-code><input class="input" name="code" placeholder="ABCD-EFGH" required maxlength="9" style="text-transform:uppercase;letter-spacing:.1em"><button class="btn">Continue</button></form>
       </div>
 
       <div class="panel">
@@ -778,11 +834,17 @@ async function renderKeys() {
       </div>
     </div>`
 
-  let currentKey = null
-  let tab = 'prompt'
+  // Right after creating a key, the "+ key" snippets include it.
+  const currentKey = state.freshKey || null
+  state.freshKey = null
+  let tab = currentKey ? 'prompt' : 'self'
+  $app.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab))
   const showSnippet = () => {
     const k = currentKey || 'ib_YOUR_KEY'
     const text = {
+      self: `Connect yourself to my Inspo Board by following ${state.apiUrl}/skill.md (it gives you a link for me to approve). From then on, whenever I send you a link to save as inspiration, add it there.`,
+      skill: `# Claude Code (or any agent that loads skills from ~/.claude/skills)\nmkdir -p ~/.claude/skills/inspo-board && curl -s ${state.apiUrl}/skill.md -o ~/.claude/skills/inspo-board/SKILL.md\n\n# Other agents: point them at the same file\n${state.apiUrl}/skill.md`,
+      oauth: `# Claude Code: add, then run /mcp and choose Authenticate\nclaude mcp add --transport http inspo-board ${state.apiUrl}/mcp\n\n# Claude.ai / Claude Desktop: Settings → Connectors → Add custom connector\n# ChatGPT, Cursor and others: add a remote MCP server with this URL\n${state.apiUrl}/mcp`,
       prompt: agentSnippet(currentKey, boards),
       mcp: `claude mcp add --transport http inspo-board ${state.apiUrl}/mcp --header "Authorization: Bearer ${k}"`,
       json: JSON.stringify({ mcpServers: { 'inspo-board': { url: `${state.apiUrl}/mcp`, headers: { Authorization: `Bearer ${k}` } } } }, null, 2),
@@ -799,15 +861,18 @@ async function renderKeys() {
         showSnippet()
       }),
   )
+  $app.querySelector('[data-code]').onsubmit = (e) => {
+    e.preventDefault()
+    location.hash = `#/connect/${encodeURIComponent(e.target.code.value.trim().toUpperCase())}`
+  }
   $app.querySelector('[data-copy-snippet]').onclick = () => copy(document.getElementById('snippet').textContent)
 
   $app.querySelector('[data-create]').onsubmit = async (e) => {
     e.preventDefault()
     try {
       const res = await api('/keys', { method: 'POST', body: { name: e.target.name.value } })
+      state.freshKey = res.key
       await renderKeys()
-      currentKey = res.key
-      showSnippet()
       document.getElementById('newkey').innerHTML = `<div class="newkey">
         <div><strong>${esc(res.name)}</strong> <span class="muted">— copy it now; it won't be shown again. The snippets below include it.</span></div>
         <div class="copybox"><code>${esc(res.key)}</code><button class="btn small primary">Copy key</button></div></div>`
@@ -855,7 +920,8 @@ async function boot() {
     state.user = cfg.user
     state.apiUrl = cfg.apiUrl.replace(/\/$/, '')
   } catch (err) {
-    $app.innerHTML = `<div class="empty"><h1 class="display">Can't load.</h1><p>${esc(err.message)}</p></div>`
+    $app.innerHTML = `<div class="empty"><h1 class="display">Can't load.</h1><p>${esc(err.message)}</p>
+      ${err.signedOut ? '<p><a class="btn primary" href="/logout">Sign in again</a></p>' : ''}</div>`
     return
   }
   paintMe()

@@ -2,6 +2,7 @@
 // comes from a bearer key; on the Web Worker from the Cloudflare Access login.
 // Key, invite and member management need a browser session.
 
+import * as connect from './connect.ts'
 import * as core from './core.ts'
 import type { Actor, Env } from './core.ts'
 import { HttpError } from './core.ts'
@@ -128,6 +129,13 @@ export async function handleApi(
         if (method === 'PATCH') return json({ item: await core.updateItem(env, actor, b, await body(request), origin) })
         if (method === 'DELETE') return json(await core.deleteItem(env, actor, b))
       }
+    }
+
+    // /api/connect/:code (a person approving an agent, browser only)
+    if (a === 'connect' && b && b !== 'token' && !c) {
+      sessionOnly()
+      if (method === 'GET') return json(await connect.previewConnect(env, b))
+      if (method === 'POST') return json(await connect.decideConnect(env, actor, b, await body(request)))
     }
 
     // /api/invites/:token (preview and accept, browser only)

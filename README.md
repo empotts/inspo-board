@@ -8,7 +8,7 @@ Stack: Cloudflare Workers + D1 + R2, deployed with Alchemy.
 
 Two Workers share one D1 database and one R2 bucket:
 
-- **Web** (`src/web.ts`, static UI in `public/`): the browser app. Cloudflare Access sits in front of it and lets anyone sign in with an emailed one-time code; the Access email is the user's identity. People only see boards they are members of.
+- **Web** (`src/web.ts`, static UI in `public/`): the browser app. Cloudflare Access sits in front of it and lets anyone sign in with an emailed one-time code; the Access email is the user's identity, read from the signed `Cf-Access-Jwt-Assertion` header (`ctx.access` is missing on requests that come through the static-asset router). People only see boards they are members of.
 - **Api** (`src/api.ts`): public, authenticated by API keys. Serves the REST API (`/api/*`), the MCP server (`/mcp`, stateless Streamable HTTP), `/llms.txt`, and cached thumbnails. It is separate because the web app is behind Access.
 
 Other files:
@@ -17,6 +17,8 @@ Other files:
 - `src/routes.ts`: the `/api` router used by both Workers (key, invite and member management need a browser session)
 - `src/mcp.ts`: MCP tools `add_item`, `list_boards`, `create_board`, `search_items`, `update_item`, `delete_item`
 - `src/meta.ts`: oEmbed/OpenGraph metadata, embeds and type guessing
+- `src/connect.ts`: agents connecting themselves (approve-a-code flow) and OAuth 2.1 for MCP clients; both hand out ordinary, revocable API keys
+- `src/llms.ts`: `/llms.txt` and `/skill.md`
 - `migrations/`: D1 schema
 
 API keys (`ib_...`) and invite tokens are stored as SHA-256 hashes. Thumbnails are copied to R2 when an item is added, since Instagram and TikTok image URLs expire.
@@ -25,7 +27,7 @@ API keys (`ib_...`) and invite tokens are stored as SHA-256 hashes. Thumbnails a
 
 - Sign in at the web URL, create a board, then **Agents & keys** to make a key per agent. That page has ready-to-paste agent instructions and MCP config.
 - Invite friends from a board's **Invite** button (14-day link). They join as editors.
-- Agents: see `<api>/llms.txt`.
+- Agents: give them the one-line prompt or skill from **Agents & keys** (they connect themselves via `POST /api/connect` and you approve a link), or add `<api>/mcp` to an MCP app that supports sign-in (OAuth). Reference: `<api>/llms.txt`, skill: `<api>/skill.md`.
 
 ## Develop and deploy
 
