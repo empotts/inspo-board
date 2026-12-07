@@ -71,7 +71,7 @@ export const Web = Cloudflare.Worker(
     assets: { directory: './public', runWorkerFirst: false },
     env: { DB: Database, THUMBS: Thumbs, API_URL: api.url.as<string>(), ACCESS_AUD: access.aud, ACCESS_TEAM_DOMAIN },
     access: WebAccess,
-    dev: { access: { aud: 'dev', identity: { email: 'ethanmpotts@gmail.com' } } },
+    dev: { access: { aud: 'dev', identity: { email: 'dev@example.com' } } },
     }
   }),
 )

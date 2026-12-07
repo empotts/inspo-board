@@ -37,5 +37,6 @@ API keys (`ib_...`) and invite tokens are stored as SHA-256 hashes. Thumbnails a
     pnpm dev          # web http://localhost:8787, api http://localhost:8788 (Miniflare, local D1/R2 in .dev-data)
                       # switch user locally: http://localhost:8787/dev/login?email=friend@example.com
     pnpm typecheck
-    /home/ethan/OpenBot/Shared/scripts/with-cf-login.sh pnpm exec alchemy plan --stage prod --env-file .env.production
-    /home/ethan/OpenBot/Shared/scripts/with-cf-login.sh pnpm exec alchemy deploy --stage prod --env-file .env.production --yes
+    cp .env.production.example .env.production   # set CLOUDFLARE_ACCOUNT_ID
+    pnpm exec alchemy plan --stage prod --env-file .env.production
+    pnpm exec alchemy deploy --stage prod --env-file .env.production --yes
