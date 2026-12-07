@@ -10,7 +10,7 @@ Prod: web https://board.pottsshotts.com, API https://board-api.pottsshotts.com (
 
 Two Workers share one D1 database and one R2 bucket:
 
-- **Web** (`src/web.ts`, static UI in `public/`): the browser app. Cloudflare Access sits in front of it and lets anyone sign in with an emailed one-time code; the Access email is the user's identity, read from the signed `Cf-Access-Jwt-Assertion` header (`ctx.access` is missing on requests that come through the static-asset router). People only see boards they are members of.
+- **Web** (`src/web.ts`, static files in `public/`): a public homepage at `/` (`public/index.html`) and the browser app at `/app/` (`public/app/index.html`). Cloudflare Access covers `/app`, `/api`, `/oauth` and `/invite` only, and lets anyone sign in with an emailed one-time code; the Access email is the user's identity, read from the signed `Cf-Access-Jwt-Assertion` header (`ctx.access` is missing on requests that come through the static-asset router). People only see boards they are members of.
 - **Api** (`src/api.ts`): public, authenticated by API keys. Serves the REST API (`/api/*`), the MCP server (`/mcp`, stateless Streamable HTTP), `/llms.txt`, and cached thumbnails. It is separate because the web app is behind Access.
 
 Other files:
