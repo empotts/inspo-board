@@ -10,13 +10,13 @@
     "deploy": "alchemy deploy --stage prod --env-file .env.production"
   },
   "dependencies": {
-    "@alchemy.run/cloudflare": "2.0.0-beta.88",
-    "alchemy": "2.0.0-beta.88",
-    "effect": "4.2.1"
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "alchemy": "2.0.0-beta.87",
+    "effect": "4.1.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261125.1",
-    "@effect/platform-node": "4.2.1",
+    "@effect/platform-node": "4.1.7",
     "esbuild": "^0.28.2",
     "miniflare": "^4.20251001.0",
     "typescript": "^7.0.2"
@@ -25,6 +25,9 @@
     "onlyBuiltDependencies": [
       "esbuild",
       "workerd"
-    ]
+    ],
+    "overrides": {
+      "@effect/sql-d1": "4.1.7"
+    }
   }
 }
