@@ -37,7 +37,7 @@ export async function startConnect(env: Env, body: Record<string, unknown>, webU
   )
     .bind(newId(), await sha256(deviceCode), code, name, now(), minutes(CONNECT_MINUTES))
     .run()
-  const approveUrl = `${webUrl}/#/connect/${code}`
+  const approveUrl = `${webUrl}/app/#/connect/${code}`
   return {
     user_code: code,
     approve_url: approveUrl,

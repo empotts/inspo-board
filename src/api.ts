@@ -104,7 +104,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     return json(
       {
         error: key ? 'Invalid or revoked API key' : 'Missing API key. Send "Authorization: Bearer ib_..."',
-        get_a_key: `POST ${origin}/api/connect {"name": "<your agent name>"} and have the person approve the link it returns (or they can make one at ${web}/#/keys). Docs: ${origin}/llms.txt`,
+        get_a_key: `POST ${origin}/api/connect {"name": "<your agent name>"} and have the person approve the link it returns (or they can make one at ${web}/app/#/keys). Docs: ${origin}/llms.txt`,
       },
       401,
       { 'WWW-Authenticate': `Bearer realm="inspo-board", resource_metadata="${origin}/.well-known/oauth-protected-resource"` },

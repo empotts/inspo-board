@@ -98,14 +98,14 @@ export default {
       if (!email) {
         return pathname.startsWith('/api/')
           ? json({ error: 'Not signed in', reason }, 401)
-          : new Response('Sign-in required.', { status: 403 })
+          : Response.redirect(`${url.origin}/`, 302)
       }
       const user = await upsertUser(env, email)
       const actor = { user, keyId: null, keyName: null }
 
       // Invite links land here, then the app shows the invite.
       const invite = pathname.match(/^\/invite\/([\w]+)$/)
-      if (invite) return Response.redirect(`${url.origin}/#/invite/${invite[1]}`, 302)
+      if (invite) return Response.redirect(`${url.origin}/app/#/invite/${invite[1]}`, 302)
 
       if (pathname === '/oauth/authorize') return authorize(request, env, actor)
 

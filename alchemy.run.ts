@@ -43,16 +43,30 @@ export const Api = Cloudflare.Worker(
 const ACCESS_TEAM_DOMAIN = 'https://autumn-bush-bef3.cloudflareaccess.com'
 
 // Login wall for the web app: anyone can sign in with an emailed one-time
-// code. Declared on its own (not inline on the Worker) so its `aud` can be
-// passed to the Worker for JWT checks.
+// code. It covers only the app (/app), its API (/api), MCP sign-in (/oauth)
+// and invite links (/invite), so the homepage at / stays public. Declared on
+// its own (not inline on the Worker) so its `aud` can be passed to the Worker
+// for JWT checks; the Worker also rejects /api and /oauth without a valid JWT.
 export const WebAccess = Cloudflare.Access.Application(
   'WebAccess',
-  Alchemy.Stack.useSync((stack) => ({
-    type: 'self_hosted' as const,
-    name: stack.stage === 'prod' ? 'inspo-board-web' : undefined,
-    policies: [{ decision: 'allow' as const, include: ['everyone' as const] }],
-    sessionDuration: '730h',
-  })),
+  Alchemy.Stack.useSync((stack) => {
+    const prod = stack.stage === 'prod'
+    const protectedUris = prod
+      ? [
+          ...['/app', '/api', '/oauth', '/invite'].map((path) => `${WEB_HOST}${path}`),
+          // The old workers.dev hostname stays fully behind the login.
+          'inspo-board.ethanmpotts.workers.dev',
+        ]
+      : []
+    return {
+      type: 'self_hosted' as const,
+      name: prod ? 'inspo-board-web' : undefined,
+      domain: protectedUris[0],
+      destinations: protectedUris.map((uri) => ({ type: 'public' as const, uri })),
+      policies: [{ decision: 'allow' as const, include: ['everyone' as const] }],
+      sessionDuration: '730h',
+    }
+  }),
 )
 
 // Web app. Anyone can sign in with an emailed one-time code (Access); the app
@@ -70,8 +84,6 @@ export const Web = Cloudflare.Worker(
     domain: stack.stage === 'prod' ? { name: WEB_HOST, zoneId: ZONE_ID } : undefined,
     assets: { directory: './public', runWorkerFirst: false },
     env: { DB: Database, THUMBS: Thumbs, API_URL: api.url.as<string>(), ACCESS_AUD: access.aud, ACCESS_TEAM_DOMAIN },
-    access: WebAccess,
-    dev: { access: { aud: 'dev', identity: { email: 'dev@example.com' } } },
     }
   }),
 )

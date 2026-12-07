@@ -79,13 +79,21 @@ createServer(async (req, res) => {
     const url = new URL(req.url, `http://localhost:${WEB_PORT}`)
     if (url.pathname === '/dev/login') {
       const email = url.searchParams.get('email') || DEFAULT_EMAIL
-      res.writeHead(302, { 'Set-Cookie': `dev_email=${encodeURIComponent(email)}; Path=/; SameSite=Lax`, Location: '/' })
+      res.writeHead(302, { 'Set-Cookie': `dev_email=${encodeURIComponent(email)}; Path=/; SameSite=Lax`, Location: '/app/' })
       return res.end()
     }
     // Static assets first, like runWorkerFirst: false.
-    const path = normalize(url.pathname === '/' ? '/index.html' : url.pathname)
-    const file = join(ROOT, 'public', path)
-    if (file.startsWith(join(ROOT, 'public')) && statSync(file, { throwIfNoEntry: false })?.isFile()) {
+    // Like Cloudflare's asset handling: /dir/ serves dir/index.html, /dir redirects to /dir/.
+    const pub = join(ROOT, 'public')
+    let file = join(pub, normalize(url.pathname))
+    if (file.startsWith(pub) && statSync(file, { throwIfNoEntry: false })?.isDirectory()) {
+      if (!url.pathname.endsWith('/')) {
+        res.writeHead(307, { Location: `${url.pathname}/${url.search}` })
+        return res.end()
+      }
+      file = join(file, 'index.html')
+    }
+    if (file.startsWith(pub) && statSync(file, { throwIfNoEntry: false })?.isFile()) {
       res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' })
       return res.end(readFileSync(file))
     }

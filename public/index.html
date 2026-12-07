@@ -3,33 +3,138 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="robots" content="noindex" />
     <meta name="theme-color" content="#0e0e0f" />
     <title>Inspo Board</title>
+    <meta name="description" content="Shared mood boards for video, photo and graphic references. Save a link and it lands in a mosaic of thumbnails; hand one to an agent and it saves it for you." />
+    <meta property="og:title" content="Inspo Board" />
+    <meta property="og:description" content="Shared mood boards for the shots you want to make. Agents can add to them too." />
+    <meta property="og:type" content="website" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e0e0f'/%3E%3Ccircle cx='16' cy='16' r='8.5' fill='none' stroke='%23e8b04a' stroke-width='2.4'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23e8b04a'/%3E%3C/svg%3E" />
+    <script>
+      // Old links put the app at "/#/...": send them to the app.
+      if (location.hash.startsWith('#/')) location.replace('/app/' + location.hash)
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/home.css" />
   </head>
   <body>
-    <header class="topbar">
-      <a class="brand" href="#/">
+    <header class="bar">
+      <a class="brand" href="/">
         <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="16" cy="16" r="3.4" fill="currentColor"/></svg>
         <span>Inspo<em>board</em></span>
       </a>
-      <form class="topsearch" id="topsearch" role="search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input type="search" name="q" placeholder="Search all boards: keywords, tags, trend, short-form…" aria-label="Search all boards" autocomplete="off">
-      </form>
-      <nav class="topnav">
-        <a href="#/" data-nav="boards">Boards</a>
-        <a href="#/keys" data-nav="keys">Agents &amp; keys</a>
-        <button class="me" id="me-button" type="button" title="Account"></button>
+      <nav>
+        <a href="#agents">Agents</a>
+        <a href="https://github.com/empotts/inspo-board">GitHub</a>
+        <a class="btn" href="/app/">Sign in</a>
       </nav>
     </header>
-    <main id="app" aria-live="polite"></main>
-    <div id="toast" role="status"></div>
-    <script src="/app.js" type="module"></script>
+
+    <main>
+      <section class="hero">
+        <div class="copy">
+          <p class="eyebrow">For photographers, videographers and designers</p>
+          <h1>A shared mood board for the shots you want to make.</h1>
+          <p class="lede">
+            Paste a link from YouTube, TikTok, Instagram, Vimeo, Pinterest, Behance or anywhere else.
+            It lands in a mosaic of thumbnails, sorted into long-form, short-form, photo, graphic, post and trend.
+            Share boards with friends, or hand links to an agent and let it do the saving.
+          </p>
+          <div class="ctas">
+            <a class="btn primary" href="/app/">Open the board</a>
+            <a class="btn ghost" href="#agents">Connect an agent</a>
+          </div>
+          <p class="fine">Sign in with an emailed code. No password.</p>
+        </div>
+
+        <div class="mosaic" aria-hidden="true">
+          <div class="col">
+            <div class="tile t-long tall"><span class="tag">Long-form</span><span class="play"></span><b>Golden hour, handheld, one take</b></div>
+            <div class="tile t-photo"><span class="tag">Photo</span><b>Window light portraits</b></div>
+            <div class="tile t-other"><span class="tag">Other</span><b>Colour grade reference</b></div>
+          </div>
+          <div class="col offset">
+            <div class="tile t-short xtall"><span class="tag">Short-form</span><span class="trend">Trend</span><span class="play"></span><b>Match-cut transition</b></div>
+            <div class="tile t-graphic"><span class="tag">Graphic</span><b>Poster type, warm grain</b></div>
+          </div>
+          <div class="col">
+            <div class="tile t-post"><span class="tag">Post</span><b>Carousel sequencing</b></div>
+            <div class="tile t-photo tall"><span class="tag">Photo</span><b>Night street, sodium vapour</b></div>
+            <div class="tile t-long"><span class="tag">Long-form</span><span class="play"></span><b>Drone reveal</b></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="features">
+        <article>
+          <span class="num">01</span>
+          <h2>A mosaic, not a list</h2>
+          <p>Every save becomes a thumbnail in a tight masonry grid, so a board reads like a contact sheet. Open one to play it, add a note, or paste a screenshot as its cover.</p>
+        </article>
+        <article>
+          <span class="num">02</span>
+          <h2>Sorted and searchable</h2>
+          <p>Long-form, short-form, photo, graphic, post, plus a trend flag for formats going around. Tag what you take from it, then search every board from one box.</p>
+        </article>
+        <article>
+          <span class="num">03</span>
+          <h2>Made to share</h2>
+          <p>Invite friends with a link and build a board together. Each item shows who added it, and whether a person or one of their agents did.</p>
+        </article>
+      </section>
+
+      <section class="agents" id="agents">
+        <div class="agents-copy">
+          <p class="eyebrow">Agents</p>
+          <h2>Send a link to your agent. It ends up on the board.</h2>
+          <p>
+            Inspo Board has a REST API, a remote MCP server and a skill. Agents connect themselves:
+            they show you a code, you approve it once, and they get their own key that you can revoke any time.
+            When an agent finds something while browsing, it saves a screenshot as the thumbnail too.
+          </p>
+          <ul class="links">
+            <li><a data-api href="/skill.md">skill.md</a> the skill agents follow</li>
+            <li><a data-api href="/llms.txt">llms.txt</a> the full API reference</li>
+          </ul>
+        </div>
+        <div class="snippets">
+          <div class="snippet">
+            <div class="snippet-head"><span>Paste into any agent</span><button type="button" data-copy="prompt">Copy</button></div>
+            <pre id="prompt">Read <span data-api-text>/skill.md</span> and follow it to connect to my Inspo Board. From now on, when I send you a link to save, add it with a short note and tags, and send a thumbnail when you can see the page.</pre>
+          </div>
+          <div class="snippet">
+            <div class="snippet-head"><span>Or add the MCP server</span><button type="button" data-copy="mcp">Copy</button></div>
+            <pre id="mcp">claude mcp add --transport http inspo-board <span data-api-text>/mcp</span></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>Made by <a href="https://ethanpotts.com">Ethan Potts</a></span>
+      <span><a href="https://github.com/empotts/inspo-board">Source on GitHub</a> · <a href="/app/">Sign in</a></span>
+    </footer>
+
+    <script>
+      // The API lives next to the web app: board.x -> board-api.x, :8787 -> :8788 locally.
+      const api = location.port
+        ? `${location.protocol}//${location.hostname}:${Number(location.port) + 1}`
+        : location.origin.replace(/:\/\/([^.]+)\./, '://$1-api.')
+      document.querySelectorAll('[data-api]').forEach((a) => (a.href = api + a.getAttribute('href')))
+      document.querySelectorAll('[data-api-text]').forEach((s) => (s.textContent = api + s.textContent))
+      document.querySelectorAll('[data-copy]').forEach((b) => {
+        b.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent)
+            b.textContent = 'Copied'
+          } catch {
+            b.textContent = 'Select and copy'
+          }
+          setTimeout(() => (b.textContent = 'Copy'), 1600)
+        }
+      })
+    </script>
   </body>
 </html>
